@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>3D Wave Defense FPS - Simplified</title>
+<style>
+  body { margin: 0; overflow: hidden; background: #0f0f1a; }
+  canvas { display: block; }
+  #ui {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    color: white;
+    font-family: sans-serif;
+    font-size: 18px;
+    z-index: 10;
+  }
+</style>
+</head>
+<body>
+<div id="ui">
+  <div id="wave">Wave: 1</div>
+  <div id="score">Score: 100</div>
+  <div id="mode">Mode: Wall</div>
+  <div id="gun">Gun: Pistol</div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.min.js"></script>
+
+<script>
+// Scene & Camera
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0f0f1a);
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+camera.position.set(0, 10, 20);
+
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+// Light
+const light = new THREE.DirectionalLight(0xffffff,1);
+light.position.set(50,50,50);
+scene.add(light);
+
+// Floor
+const gridHelper = new THREE.GridHelper(200, 40);
+scene.add(gridHelper);
+
+// Player
+const player = { position: camera.position.clone(), speed:0.5, gun:0, health:100 };
+
+// Guns
+const guns = [
+  { name:"Pistol", speed:0.7, color:0xffffff, damage:5 },
+  { name:"Rifle", speed:1, color:0xffaa00, damage:8 },
+  { name:"Shotgun", speed:0.4, color:0xff0000, damage:4, spread:true },
+  { name:"Rocket", speed:0.3, color:0x00ff00, damage:20, aoe:true }
+];
+
+// Movement
+let moveForward=false, moveBackward=false, moveLeft=false, moveRight=false;
+document.addEventListener('keydown', e=>{
+  if(e.key==='w') moveForward=true;
+  if(e.key==='s') moveBackward=true;
+  if(e.key==='a') moveLeft=true;
+  if(e.key==='d') moveRight=true;
+  if(e.key==='g'){ player.gun = (player.gun+1)%guns.length; updateUI(); }
+});
+document.addEventListener('keyup', e=>{
+  if(e.key==='w') moveForward=false;
+  if(e.key==='s') moveBackward=false;
+  if(e.key==='a') moveLeft=false;
+  if(e.key==='d') moveRight=false;
+});
+
+// Enemies, bullets, buildings
+let enemies = [];
+let bullets = [];
+let buildings = [];
+let wave = 1;
+let score = 100;
+const GRID = 4;
+
+// UI update
+function updateUI(){
+  document.getElementById("wave").innerText = "Wave: "+wave;
+  document.getElementById("score").innerText = "Score: "+score;
+  document.getElementById("mode").innerText = "Mode: Wall";
+  document.getElementById("gun").innerText = "Gun: "+guns[player.gun].name;
+}
+
+// Spawn wave
+function spawnWave(){
+  for(let i=0;i<wave*5;i++){
+    let size=2;
+    let geo = new THREE.BoxGeometry(size,size,size);
+    let mat = new THREE.MeshLambertMaterial({color:0xff0000});
+    let e = new THREE.Mesh(geo,mat);
+    e.position.set(Math.random()*40-20, size/2, -50-Math.random()*20);
+    e.hp = 2+wave;
+    e.speed = 0.05+wave*0.01;
+    e.maxHp = e.hp;
+    e.size=size;
+    enemies.push(e);
+    scene.add(e);
+  }
+}
+
+// Shoot bullet
+function shootBullet(pos, dir){
+  const gun = guns[player.gun];
+  const bGeo = new THREE.SphereGeometry(0.3,8,8);
+  const bMat = new THREE.MeshBasicMaterial({color:gun.color});
+  if(gun.spread){
+    for(let i=-1;i<=1;i++){
+      let spreadDir = dir.clone();
+      spreadDir.x += (Math.random()-0.5)*0.2*i;
+      spreadDir.z += (Math.random()-0.5)*0.2*i;
+      const b = new THREE.Mesh(bGeo,bMat);
+      b.position.copy(pos);
+      b.velocity = spreadDir.clone().multiplyScalar(0.5+gun.speed/2);
+      b.damage = gun.damage;
+      bullets.push(b);
+      scene.add(b);
+    }
+  } else {
+    const b = new THREE.Mesh(bGeo,bMat);
+    b.position.copy(pos);
+    b.velocity = dir.clone().multiplyScalar(0.5+gun.speed/2);
+    b.damage = gun.damage;
+    bullets.push(b);
+    scene.add(b);
+  }
+}
+
+// Mouse shoot
+document.addEventListener('mousedown', ()=>{
+  const dir = new THREE.Vector3(0,0,-1);
+  dir.applyQuaternion(camera.quaternion);
+  shootBullet(camera.position.clone().add(new THREE.Vector3(0,1,0)), dir);
+});
+
+// Animate loop
+function animate(){
+  requestAnimationFrame(animate);
+
+  // Move player
+  let dir = new THREE.Vector3();
+  if(moveForward) dir.z-=1;
+  if(moveBackward) dir.z+=1;
+  if(moveLeft) dir.x-=1;
+  if(moveRight) dir.x+=1;
+  dir.applyQuaternion(camera.quaternion);
+  camera.position.addScaledVector(dir, player.speed);
+  player.position.copy(camera.position);
+
+  // Enemy movement
+  enemies.forEach((e,i)=>{
+    let target = player.position;
+    let moveDir = new THREE.Vector3().subVectors(target,e.position).normalize();
+    e.position.add(moveDir.multiplyScalar(e.speed));
+
+    bullets.forEach((b,bi)=>{
+      if(b.position.distanceTo(e.position)<1.5){
+        e.hp -= b.damage;
+        scene.remove(b);
+        bullets.splice(bi,1);
+        if(e.hp<=0){
+          scene.remove(e);
+          enemies.splice(i,1);
+          score+=10;
+          updateUI();
+        }
+      }
+    });
+
+    if(e.position.distanceTo(player.position)<2){
+      alert("Game Over! Score: "+score);
+      location.reload();
+    }
+  });
+
+  // Bullets move
+  bullets.forEach((b,i)=>{
+    b.position.add(b.velocity);
+    if(Math.abs(b.position.x)>100 || Math.abs(b.position.z)>100){
+      scene.remove(b);
+      bullets.splice(i,1);
+    }
+  });
+
+  // Next wave
+  if(enemies.length===0){
+    wave++;
+    updateUI();
+    spawnWave();
+  }
+
+  renderer.render(scene,camera);
+}
+
+// Start game immediately
+updateUI();
+spawnWave();
+animate();
+</script>
+</body>
+</html>
